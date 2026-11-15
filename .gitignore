@@ -1,5 +1,4 @@
-<<<<<<< HEAD
-﻿__pycache__/
+__pycache__/
 .env
 artifacts/*
 data/*
@@ -8,7 +7,7 @@ airflow/airflow.cfg
 airflow/logs/
 airflow/unittests.cfg
 .ipynb_checkpoints/
-=======
+
 # Byte-compiled / optimized / DLL files
 __pycache__/
 *.py[codz]
@@ -229,4 +228,3 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
->>>>>>> 4a4974d1eaec968507ee9b302a50fdd873459fbb
