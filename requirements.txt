@@ -1,0 +1,12 @@
+torch>=2.0.0
+numpy
+scipy
+wfdb
+scikit-learn
+pandas
+apache-airflow
+langgraph
+langchain
+pydantic
+python-dotenv
+supabase

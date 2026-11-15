@@ -1,0 +1,9 @@
+﻿__pycache__/
+.env
+artifacts/*
+data/*
+airflow/airflow.db
+airflow/airflow.cfg
+airflow/logs/
+airflow/unittests.cfg
+.ipynb_checkpoints/
