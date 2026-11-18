@@ -1,0 +1,30 @@
+data:
+  nsrdb_dir: "data/nsrdb-1.0.0/mit-bih-normal-sinus-rhythm-database-1.0.0"
+  mitdb_dir: "data/mitdb-1.0.0/mit-bih-arrhythmia-database-1.0.0"
+  channel: 0
+  savgol_window: 15       # Chiều dài cửa sổ lọc Savitzky-Golay[cite: 1]
+  savgol_polyorder: 3     # Bậc đa thức lọc Savitzky-Golay[cite: 1]
+  pre_peak: 100           # Số mẫu lấy trước đỉnh R[cite: 1, 2]
+  post_peak: 260          # Số mẫu lấy sau đỉnh R (tổng input_dim = 360)[cite: 1, 2]
+
+model:
+  input_dim: 360          # Khớp với pre_peak + post_peak[cite: 1, 2]
+  n_gmm: 2                # Số thành phần Gaussian Mixture[cite: 2, 3]
+  latent_dim: 3           # Chiều không gian ẩn z[cite: 2, 3]
+
+training:
+  batch_size: 128         # Kích thước batch huấn luyện[cite: 2, 3]
+  num_epochs: 50          # Số epoch chạy chuẩn (baseline)[cite: 1, 2, 3]
+  lr: 0.001               # Learning rate (1e-3)[cite: 2, 3]
+  weight_decay: 0.0001    # Weight decay (1e-4)[cite: 2, 3]
+  lambda_energy: 0.1      # Trọng số hàm phạt năng lượng mẫu[cite: 2, 3]
+  lambda_cov_diag: 0.005  # Trọng số phạt đường chéo ma trận hiệp phương sai[cite: 2, 3]
+
+smoke_test:
+  enabled: true           # Bật true khi chạy test luồng Airflow cho nhanh[cite: 1, 3]
+  num_epochs: 1           # Chỉ chạy 1 epoch để kiểm tra luồng[cite: 1, 3]
+  max_beats: 64           # Giới hạn tối đa 64 nhịp tim để chạy thử[cite: 1]
+
+artifacts:
+  output_dir: "artifacts"
+  model_filename: "dagmm_ecg_model.pth"[cite: 3]

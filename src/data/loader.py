@@ -6,7 +6,7 @@ from torch.utils.data import Dataset
 from scipy.signal import savgol_filter
 
 class ECGDataset(Dataset):
-    def __init__(self, data_dir, mode="train", pre_peak=100, post_peak=260):
+    def __init__(self, data_dir, mode="train", pre_peak=100, post_peak=260, max_beats=None):
         """
         data_dir: Đường dẫn đến thư mục chứa dữ liệu MIT-BIH (.dat, .atr, .hea)
         mode: 'train' (chỉ lấy nhịp bình thường 'N') hoặc 'test' (lấy cả bình thường và bất thường)
@@ -16,6 +16,7 @@ class ECGDataset(Dataset):
         self.mode = mode
         self.pre_peak = pre_peak
         self.post_peak = post_peak
+        self.max_beats = max_beats
 
         if not os.path.isdir(data_dir):
             raise NotADirectoryError(f"Thư mục không tồn tại: {data_dir}")
@@ -50,6 +51,8 @@ class ECGDataset(Dataset):
 
                 # 4. Cắt khúc theo từng nhịp (Beat Segmentation)
                 for peak, sym in zip(r_peaks, symbols):
+                    if self.max_beats is not None and len(all_beats) >= self.max_beats:
+                        break
                     start = peak - self.pre_peak
                     end = peak + self.post_peak
 
@@ -66,6 +69,8 @@ class ECGDataset(Dataset):
                             all_beats.append(beat)
                             all_labels.append(0.0 if sym == 'N' else 1.0)
 
+                if self.max_beats is not None and len(all_beats) >= self.max_beats:
+                    break
             except Exception as e:
                 print(f"⚠️ Lỗi khi xử lý record {rec_name}: {e}")
 
