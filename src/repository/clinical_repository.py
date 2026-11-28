@@ -1,0 +1,176 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any, Protocol
+
+
+class SupabaseLikeClient(Protocol):
+    def table(self, table_name: str) -> Any: ...
+
+
+@dataclass(frozen=True)
+class AccessDeniedError(PermissionError):
+    message: str = "Doctor does not have access to this resource."
+
+    def __str__(self) -> str:
+        return self.message
+
+
+class ClinicalRepository:
+    """Repository gọn cho 4 bảng MVP: doctors, patients, ecg_records, diagnoses."""
+
+    def __init__(self, client: SupabaseLikeClient) -> None:
+        self._client = client
+
+    # --- 1. Doctor & Auth lookup ---
+
+    def get_doctor_by_id(self, doctor_id: str) -> dict[str, Any] | None:
+        res = (
+            self._client.table("doctors")
+            .select("id, auth_user_id, display_name, created_at")
+            .eq("id", doctor_id)
+            .limit(1)
+            .execute()
+        )
+        rows = res.data or []
+        return rows[0] if rows else None
+
+    def get_doctor_by_auth_user_id(self, auth_user_id: str) -> dict[str, Any] | None:
+        res = (
+            self._client.table("doctors")
+            .select("id, auth_user_id, display_name, created_at")
+            .eq("auth_user_id", auth_user_id)
+            .limit(1)
+            .execute()
+        )
+        rows = res.data or []
+        return rows[0] if rows else None
+
+    # --- 2. Access boundary helper ---
+
+    def assert_patient_access(self, doctor_id: str, patient_id: str) -> dict[str, Any]:
+        """Kiểm tra bác sĩ có quyền với bệnh nhân (MVP: primary_doctor_id)."""
+        res = (
+            self._client.table("patients")
+            .select("id, external_code, primary_doctor_id, display_name, clinical_context, created_at")
+            .eq("id", patient_id)
+            .limit(1)
+            .execute()
+        )
+        rows = res.data or []
+        if not rows:
+            raise AccessDeniedError("Patient not found or inaccessible.")
+
+        patient = rows[0]
+        if str(patient.get("primary_doctor_id")) != str(doctor_id):
+            raise AccessDeniedError(f"Doctor {doctor_id} is not authorized for patient {patient_id}.")
+
+        return patient
+
+    # --- 3. Patients & ECG records ---
+
+    def list_patients_for_doctor(self, doctor_id: str) -> list[dict[str, Any]]:
+        res = (
+            self._client.table("patients")
+            .select("id, external_code, primary_doctor_id, display_name, clinical_context, created_at")
+            .eq("primary_doctor_id", doctor_id)
+            .order("created_at", desc=True)
+            .execute()
+        )
+        return res.data or []
+
+    def get_patient_context(self, doctor_id: str, patient_id: str) -> dict[str, Any]:
+        # Luôn check quyền trước khi trả context
+        return self.assert_patient_access(doctor_id=doctor_id, patient_id=patient_id)
+
+    def list_ecg_records(self, doctor_id: str, patient_id: str) -> list[dict[str, Any]]:
+        self.assert_patient_access(doctor_id=doctor_id, patient_id=patient_id)
+        res = (
+            self._client.table("ecg_records")
+            .select("id, patient_id, storage_uri, sampling_rate, preprocessing_version, created_at")
+            .eq("patient_id", patient_id)
+            .order("created_at", desc=True)
+            .execute()
+        )
+        return res.data or []
+
+    # --- 4. Diagnoses / Model findings & review ---
+
+    def list_patient_diagnoses(
+        self,
+        doctor_id: str,
+        patient_id: str,
+        review_status: str | None = None,
+    ) -> list[dict[str, Any]]:
+        self.assert_patient_access(doctor_id=doctor_id, patient_id=patient_id)
+        records = self.list_ecg_records(doctor_id=doctor_id, patient_id=patient_id)
+        record_ids = [r["id"] for r in records if "id" in r]
+        if not record_ids:
+            return []
+
+        query = (
+            self._client.table("diagnoses")
+            .select(
+                "id, record_id, doctor_id, model_version, anomaly_score, predicted_label, "
+                "explanation_uri, plot_uri, review_status, doctor_note, reviewed_at, created_at"
+            )
+            .in_("record_id", record_ids)
+            .order("created_at", desc=True)
+        )
+        if review_status:
+            query = query.eq("review_status", review_status)
+
+        res = query.execute()
+        return res.data or []
+
+    def update_diagnosis_review(
+        self,
+        doctor_id: str,
+        diagnosis_id: str,
+        review_status: str,
+        doctor_note: str | None = None,
+    ) -> dict[str, Any]:
+        if review_status not in {"pending", "accepted", "rejected"}:
+            raise ValueError(f"Invalid review_status: {review_status}")
+
+        diag_res = (
+            self._client.table("diagnoses")
+            .select("id, record_id, doctor_id")
+            .eq("id", diagnosis_id)
+            .limit(1)
+            .execute()
+        )
+        diag_rows = diag_res.data or []
+        if not diag_rows:
+            raise AccessDeniedError("Diagnosis not found.")
+
+        diagnosis = diag_rows[0]
+        if str(diagnosis.get("doctor_id")) != str(doctor_id):
+            raise AccessDeniedError("Doctor is not assigned to review this diagnosis.")
+
+        # Đồng thời xác thực lại quyền trên patient của record đó
+        rec_res = (
+            self._client.table("ecg_records")
+            .select("id, patient_id")
+            .eq("id", diagnosis["record_id"])
+            .limit(1)
+            .execute()
+        )
+        rec_rows = rec_res.data or []
+        if not rec_rows:
+            raise AccessDeniedError("Associated ECG record not found.")
+
+        self.assert_patient_access(doctor_id=doctor_id, patient_id=rec_rows[0]["patient_id"])
+
+        payload: dict[str, Any] = {"review_status": review_status}
+        if doctor_note is not None:
+            payload["doctor_note"] = doctor_note
+
+        upd_res = (
+            self._client.table("diagnoses")
+            .update(payload)
+            .eq("id", diagnosis_id)
+            .execute()
+        )
+        updated = upd_res.data or []
+        return updated[0] if updated else {}
