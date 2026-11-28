@@ -27,6 +27,7 @@ class PatientData:
 
 class AgentState(TypedDict, total=False):
     doctor_id: str
+    patient_id: str
     thread_id: str
     user_message: str
     history: list[Message]

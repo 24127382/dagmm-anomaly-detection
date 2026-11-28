@@ -4,16 +4,22 @@ from typing import Any
 
 from agent.llm_provider import LLMProvider
 from agent.state import AgentState, PatientData
-from src.repository.clinical_repository import ClinicalRepository
+from src.repository.clinical_repository import AccessDeniedError, ClinicalRepository
 
 def make_query_db_node(repo: ClinicalRepository) -> Any:
     def query_db_node(state: AgentState) -> AgentState:
         doctor_id = state.get("doctor_id")
         patient_id = state.get("patient_id")
 
+        if not patient_id and doctor_id:
+            return {
+                "intent": "clarify",
+                "reply": "Vui lòng cung cấp rõ mã hoặc tên bệnh nhân bạn muốn kiểm tra.",
+            }
         if not doctor_id:
             return {
                 "intent": "blocked",
+                "is_blocked": True,
                 "reply": "Cần xác thực phiên bác sĩ trước khi truy vấn dữ liệu.",
             }
         if not patient_id:
@@ -22,9 +28,17 @@ def make_query_db_node(repo: ClinicalRepository) -> Any:
                 "reply": "Vui lòng cung cấp rõ mã hoặc tên bệnh nhân bạn muốn kiểm tra.",
             }
 
-        patient = repo.get_patient_context(doctor_id=doctor_id, patient_id=patient_id)
-        records = repo.list_ecg_records(doctor_id=doctor_id, patient_id=patient_id)
-        diagnoses = repo.list_patient_diagnoses(doctor_id=doctor_id, patient_id=patient_id)
+        try:
+            patient = repo.get_patient_context(doctor_id=doctor_id, patient_id=patient_id)
+            records = repo.list_ecg_records(doctor_id=doctor_id, patient_id=patient_id)
+            diagnoses = repo.list_patient_diagnoses(doctor_id=doctor_id, patient_id=patient_id)
+        except AccessDeniedError:
+            return {
+                "intent": "blocked",
+                "is_blocked": True,
+                "block_reason": "Patient access denied.",
+                "reply": "Bạn không có quyền truy cập hồ sơ bệnh nhân này.",
+            }
 
         missing_fields: list[str] = []
         if not patient.get("clinical_context"):

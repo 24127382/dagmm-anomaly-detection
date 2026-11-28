@@ -36,15 +36,22 @@ def rule_guard_node(state: AgentState) -> AgentState:
             }
 
     cleaned = raw_message.replace("---", " ").strip()
+    normalized = cleaned.casefold()
     is_query = any(
-        keyword in cleaned.lower()
-        for keyword in ["bệnh nhân", "patient", "ecg", "nhịp", "score", "review"]
+        keyword in normalized
+        for keyword in ["patient", "ecg", "score", "review"]
     )
-    return {
+    result: AgentState = {
         "user_message": cleaned,
         "is_blocked": False,
         "intent": "query" if is_query else "chitchat",
     }
+    # Preserve authenticated routing context for downstream graph nodes.
+    if state.get("doctor_id"):
+        result["doctor_id"] = state["doctor_id"]
+    if state.get("patient_id"):
+        result["patient_id"] = state["patient_id"]
+    return result
 
 
 def extract_pii_node(state: AgentState) -> AgentState:

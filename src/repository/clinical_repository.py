@@ -50,6 +50,8 @@ class ClinicalRepository:
 
     def assert_patient_access(self, doctor_id: str, patient_id: str) -> dict[str, Any]:
         """Kiểm tra bác sĩ có quyền với bệnh nhân (MVP: primary_doctor_id)."""
+        if not doctor_id or not patient_id:
+            raise AccessDeniedError("Patient not found or inaccessible.")
         res = (
             self._client.table("patients")
             .select("id, external_code, primary_doctor_id, display_name, clinical_context, created_at")
@@ -117,7 +119,9 @@ class ClinicalRepository:
             .in_("record_id", record_ids)
             .order("created_at", desc=True)
         )
-        if review_status:
+        if review_status is not None:
+            if review_status not in {"pending", "accepted", "rejected"}:
+                raise ValueError(f"Invalid review_status: {review_status}")
             query = query.eq("review_status", review_status)
 
         res = query.execute()
@@ -137,6 +141,7 @@ class ClinicalRepository:
             self._client.table("diagnoses")
             .select("id, record_id, doctor_id")
             .eq("id", diagnosis_id)
+            .eq("doctor_id", doctor_id)
             .limit(1)
             .execute()
         )
@@ -145,9 +150,6 @@ class ClinicalRepository:
             raise AccessDeniedError("Diagnosis not found.")
 
         diagnosis = diag_rows[0]
-        if str(diagnosis.get("doctor_id")) != str(doctor_id):
-            raise AccessDeniedError("Doctor is not assigned to review this diagnosis.")
-
         # Đồng thời xác thực lại quyền trên patient của record đó
         rec_res = (
             self._client.table("ecg_records")
@@ -160,7 +162,10 @@ class ClinicalRepository:
         if not rec_rows:
             raise AccessDeniedError("Associated ECG record not found.")
 
-        self.assert_patient_access(doctor_id=doctor_id, patient_id=rec_rows[0]["patient_id"])
+        patient_id = rec_rows[0].get("patient_id")
+        if not patient_id:
+            raise AccessDeniedError("Associated ECG record is inaccessible.")
+        self.assert_patient_access(doctor_id=doctor_id, patient_id=patient_id)
 
         payload: dict[str, Any] = {"review_status": review_status}
         if doctor_note is not None:
@@ -170,6 +175,7 @@ class ClinicalRepository:
             self._client.table("diagnoses")
             .update(payload)
             .eq("id", diagnosis_id)
+            .eq("doctor_id", doctor_id)
             .execute()
         )
         updated = upd_res.data or []
