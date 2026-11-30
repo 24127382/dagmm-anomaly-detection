@@ -10,3 +10,4 @@ langchain
 pydantic
 python-dotenv
 supabase
+boto3
