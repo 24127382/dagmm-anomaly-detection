@@ -1,6 +1,7 @@
 from agent.nodes.chat import make_chat_node
 from agent.nodes.patient_context import make_patient_reply_node, make_query_db_node
 from agent.nodes.security import extract_pii_node, rule_guard_node
+from agent.llm_provider import LLMProviderError
 from src.repository.clinical_repository import AccessDeniedError
 
 
@@ -11,6 +12,11 @@ class FakeLLM:
     def generate(self, prompt, **kwargs):
         self.calls.append((prompt, kwargs))
         return "safe reply"
+
+
+class FailingLLM:
+    def generate(self, prompt, **kwargs):
+        raise LLMProviderError("Missing GROQ_API_KEY")
 
 
 class FakeRepository:
@@ -36,6 +42,13 @@ def test_chitchat_flow_calls_llm_and_does_not_need_patient_data():
     result = make_chat_node(llm)({**state, "history": []})
     assert result["reply"] == "safe reply"
     assert len(llm.calls) == 1
+
+
+def test_llm_provider_failure_returns_clear_error_without_breaking_agent_flow():
+    state = rule_guard_node({"user_message": "Hello"})
+    result = make_chat_node(FailingLLM())({**state, "history": []})
+    assert "không thể tạo phản hồi" in result["reply"]
+    assert result["llm_error"] == "Missing GROQ_API_KEY"
 
 
 def test_query_flow_requires_doctor_and_patient_and_masks_pii_before_llm():

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from typing import Any, Protocol
 
 
@@ -117,6 +118,7 @@ class ClinicalRepository:
                 "explanation_uri, plot_uri, review_status, doctor_note, reviewed_at, created_at"
             )
             .in_("record_id", record_ids)
+            .eq("doctor_id", doctor_id)
             .order("created_at", desc=True)
         )
         if review_status is not None:
@@ -126,6 +128,85 @@ class ClinicalRepository:
 
         res = query.execute()
         return res.data or []
+
+    def list_doctor_diagnoses(
+        self,
+        doctor_id: str,
+        review_status: str | None = None,
+    ) -> list[dict[str, Any]]:
+        """List a doctor's diagnoses and attach patient metadata for the dashboard."""
+        patients = self.list_patients_for_doctor(doctor_id)
+        patients_by_id = {str(patient["id"]): patient for patient in patients if patient.get("id")}
+        if not patients_by_id:
+            return []
+
+        record_res = (
+            self._client.table("ecg_records")
+            .select("id, patient_id")
+            .in_("patient_id", list(patients_by_id))
+            .execute()
+        )
+        records = record_res.data or []
+        patient_by_record_id = {
+            str(record["id"]): patients_by_id[str(record["patient_id"])]
+            for record in records
+            if record.get("id") and str(record.get("patient_id")) in patients_by_id
+        }
+        record_ids = list(patient_by_record_id)
+        if not record_ids:
+            return []
+
+        query = (
+            self._client.table("diagnoses")
+            .select(
+                "id, record_id, doctor_id, model_version, anomaly_score, predicted_label, "
+                "explanation_uri, plot_uri, review_status, doctor_note, reviewed_at, created_at"
+            )
+            .in_("record_id", record_ids)
+            .eq("doctor_id", doctor_id)
+            .order("created_at", desc=True)
+        )
+        if review_status is not None:
+            if review_status not in {"pending", "accepted", "rejected"}:
+                raise ValueError(f"Invalid review_status: {review_status}")
+            query = query.eq("review_status", review_status)
+
+        result = query.execute()
+        diagnoses = result.data or []
+        for diagnosis in diagnoses:
+            diagnosis["patient"] = patient_by_record_id.get(str(diagnosis.get("record_id")), {})
+        return diagnoses
+
+    def get_diagnosis_for_doctor(self, doctor_id: str, diagnosis_id: str) -> dict[str, Any]:
+        """Fetch one diagnosis only after checking both doctor and patient ownership."""
+        result = (
+            self._client.table("diagnoses")
+            .select(
+                "id, record_id, doctor_id, model_version, anomaly_score, predicted_label, "
+                "explanation_uri, plot_uri, review_status, doctor_note, reviewed_at, created_at"
+            )
+            .eq("id", diagnosis_id)
+            .eq("doctor_id", doctor_id)
+            .limit(1)
+            .execute()
+        )
+        rows = result.data or []
+        if not rows:
+            raise AccessDeniedError("Diagnosis not found.")
+
+        diagnosis = rows[0]
+        record_result = (
+            self._client.table("ecg_records")
+            .select("id, patient_id")
+            .eq("id", diagnosis["record_id"])
+            .limit(1)
+            .execute()
+        )
+        records = record_result.data or []
+        if not records or not records[0].get("patient_id"):
+            raise AccessDeniedError("Associated ECG record not found.")
+        diagnosis["patient"] = self.assert_patient_access(doctor_id, str(records[0]["patient_id"]))
+        return diagnosis
 
     def update_diagnosis_review(
         self,
@@ -167,7 +248,10 @@ class ClinicalRepository:
             raise AccessDeniedError("Associated ECG record is inaccessible.")
         self.assert_patient_access(doctor_id=doctor_id, patient_id=patient_id)
 
-        payload: dict[str, Any] = {"review_status": review_status}
+        payload: dict[str, Any] = {
+            "review_status": review_status,
+            "reviewed_at": datetime.now(timezone.utc).isoformat() if review_status != "pending" else None,
+        }
         if doctor_note is not None:
             payload["doctor_note"] = doctor_note
 

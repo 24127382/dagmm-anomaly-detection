@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from agent.llm_provider import LLMProvider
+from agent.llm_provider import LLMProvider, LLMProviderError
 from agent.state import AgentState, PatientData
 from src.repository.clinical_repository import AccessDeniedError, ClinicalRepository
 
@@ -78,7 +78,13 @@ def make_patient_reply_node(llm: LLMProvider) -> Any:
             f"Dữ liệu bệnh nhân: {pdata}\n"
             f"Nguồn: {sources}"
         )
-        reply = llm.generate(prompt, system_prompt=system_prompt)
+        try:
+            reply = llm.generate(prompt, system_prompt=system_prompt)
+        except LLMProviderError as exc:
+            return {
+                "reply": "Hiện không thể tạo phản hồi từ dịch vụ ngôn ngữ. Vui lòng thử lại sau.",
+                "llm_error": str(exc),
+            }
         return {"reply": reply}
 
     return patient_reply_node

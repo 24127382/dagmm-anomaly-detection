@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from agent.llm_provider import LLMProvider
+from agent.llm_provider import LLMProvider, LLMProviderError
 from agent.state import AgentState
 
 
@@ -16,7 +16,13 @@ def make_chat_node(llm: LLMProvider) -> Any:
             "Không tự nhận là bác sĩ điều trị và không bịa thông tin bệnh nhân."
         )
         prompt = f"Lịch sử hội thoại gần đây: {history}\nCâu hỏi: {msg}"
-        reply = llm.generate(prompt, system_prompt=system_prompt)
+        try:
+            reply = llm.generate(prompt, system_prompt=system_prompt)
+        except LLMProviderError as exc:
+            return {
+                "reply": "Hiện không thể tạo phản hồi từ dịch vụ ngôn ngữ. Vui lòng thử lại sau.",
+                "llm_error": str(exc),
+            }
         return {"reply": reply}
 
     return chat_node

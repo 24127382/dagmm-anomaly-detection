@@ -38,3 +38,4 @@ class AgentState(TypedDict, total=False):
     patient_data: PatientData | None
     sources: list[str]
     reply: str
+    llm_error: str

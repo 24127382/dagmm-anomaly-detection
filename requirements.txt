@@ -10,6 +10,7 @@ langchain
 pydantic
 python-dotenv
 supabase
+streamlit
 boto3
 shap
 lime

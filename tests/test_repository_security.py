@@ -1,3 +1,5 @@
+from datetime import datetime
+
 import pytest
 
 from src.repository.clinical_repository import AccessDeniedError, ClinicalRepository
@@ -101,3 +103,41 @@ def test_diagnosis_review_filter_rejects_unknown_status_and_filters_valid_status
     pending_rows = repo.list_patient_diagnoses("d1", "p1", "pending")
     assert len(pending_rows) == 1
     assert pending_rows[0]["id"] == "x1"
+
+
+def test_doctor_diagnosis_list_is_scoped_and_includes_patient_metadata():
+    client = FakeClient({
+        "patients": [
+            {"id": "p1", "primary_doctor_id": "d1", "display_name": "Patient 1", "external_code": "P-1"},
+            {"id": "p2", "primary_doctor_id": "d2", "display_name": "Patient 2", "external_code": "P-2"},
+        ],
+        "ecg_records": [
+            {"id": "r1", "patient_id": "p1"},
+            {"id": "r2", "patient_id": "p2"},
+        ],
+        "diagnoses": [
+            {"id": "x1", "record_id": "r1", "doctor_id": "d1", "review_status": "pending"},
+            {"id": "x2", "record_id": "r2", "doctor_id": "d2", "review_status": "pending"},
+        ],
+    })
+
+    diagnoses = ClinicalRepository(client).list_doctor_diagnoses("d1", "pending")
+
+    assert len(diagnoses) == 1
+    assert diagnoses[0]["id"] == "x1"
+    assert diagnoses[0]["patient"]["display_name"] == "Patient 1"
+    assert ("doctor_id", "d1") in client.queries[-1].filters
+
+
+def test_review_update_sets_reviewed_at_for_final_decision():
+    client = FakeClient({
+        "diagnoses": [{"id": "x1", "record_id": "r1", "doctor_id": "d1"}],
+        "ecg_records": [{"id": "r1", "patient_id": "p1"}],
+        "patients": [{"id": "p1", "primary_doctor_id": "d1"}],
+    })
+
+    ClinicalRepository(client).update_diagnosis_review("d1", "x1", "accepted", "Reviewed")
+
+    update_query = [query for query in client.queries if query.payload is not None][-1]
+    assert datetime.fromisoformat(update_query.payload["reviewed_at"]).tzinfo is not None
+    assert update_query.payload["doctor_note"] == "Reviewed"
