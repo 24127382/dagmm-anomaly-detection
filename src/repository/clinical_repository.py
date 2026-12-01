@@ -180,3 +180,31 @@ class ClinicalRepository:
         )
         updated = upd_res.data or []
         return updated[0] if updated else {}
+
+    def create_diagnosis(
+        self, doctor_id: str, patient_id: str, record_id: str, *,
+        model_version: str, anomaly_score: float, predicted_label: str,
+        explanation_uri: str | None = None, plot_uri: str | None = None,
+    ) -> dict[str, Any]:
+        """Insert a pending model finding after confirming doctor and record access."""
+        self.assert_patient_access(doctor_id=doctor_id, patient_id=patient_id)
+        record_res = (
+            self._client.table("ecg_records")
+            .select("id, patient_id")
+            .eq("id", record_id)
+            .eq("patient_id", patient_id)
+            .limit(1)
+            .execute()
+        )
+        if not (record_res.data or []):
+            raise AccessDeniedError("ECG record not found or inaccessible.")
+        payload = {
+            "record_id": record_id, "doctor_id": doctor_id,
+            "model_version": model_version, "anomaly_score": float(anomaly_score),
+            "predicted_label": predicted_label, "explanation_uri": explanation_uri,
+            "plot_uri": plot_uri, "review_status": "pending",
+        }
+        result = self._client.table("diagnoses").insert(payload).execute()
+        rows = result.data or []
+        return rows[0] if rows else payload
+

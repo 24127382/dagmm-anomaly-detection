@@ -11,3 +11,5 @@ pydantic
 python-dotenv
 supabase
 boto3
+shap
+lime
