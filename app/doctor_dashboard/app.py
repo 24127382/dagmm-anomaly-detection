@@ -8,8 +8,10 @@ from typing import Any
 from dotenv import load_dotenv
 
 ROOT = Path(__file__).resolve().parents[2]
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
+APP_DIR = ROOT / "app"
+for import_path in (str(ROOT), str(APP_DIR)):
+    if import_path not in sys.path:
+        sys.path.insert(0, import_path)
 load_dotenv(ROOT / ".env")
 
 import streamlit as st
@@ -19,7 +21,7 @@ from supabase import create_client
 from supabase_auth.errors import AuthError
 
 from agent.llm_provider import LLMProvider, LLMProviderError
-from app.doctor_dashboard.service import (
+from doctor_dashboard.service import (
     create_repository,
     decode_explanation,
     read_s3_artifact,
