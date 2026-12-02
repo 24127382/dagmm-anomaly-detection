@@ -22,9 +22,11 @@ from supabase_auth.errors import AuthError
 
 from agent.llm_provider import LLMProvider, LLMProviderError
 from doctor_dashboard.service import (
+    answer_diagnosis_question,
     create_repository,
     decode_explanation,
-    read_s3_artifact,
+    prioritize_pending_diagnoses,
+    read_optional_s3_artifact,
     summarize_diagnosis,
 )
 from src.repository.clinical_repository import AccessDeniedError
@@ -134,19 +136,23 @@ def _render_diagnosis(doctor_id: str, diagnosis: dict[str, Any]) -> None:
             st.info("Ca này chưa có artifact giải thích.")
         else:
             try:
-                content, _ = read_s3_artifact(str(uri))
-                explanation = decode_explanation(content)
-                if isinstance(explanation, (dict, list)):
-                    st.json(explanation)
+                artifact = read_optional_s3_artifact(str(uri))
+                if artifact is None:
+                    st.info("Ca này chưa có artifact giải thích.")
                 else:
-                    st.text(explanation)
-                st.download_button(
-                    "Tải artifact giải thích",
-                    content,
-                    file_name="ecg-explanation.json",
-                    mime="application/json",
-                    key=f"download_explanation_{diagnosis['id']}",
-                )
+                    content, _ = artifact
+                    explanation = decode_explanation(content)
+                    if isinstance(explanation, (dict, list)):
+                        st.json(explanation)
+                    else:
+                        st.text(explanation)
+                    st.download_button(
+                        "Tải artifact giải thích",
+                        content,
+                        file_name="ecg-explanation.json",
+                        mime="application/json",
+                        key=f"download_explanation_{diagnosis['id']}",
+                    )
             except (ValueError, OSError, UnicodeDecodeError, APIError, BotoCoreError, ClientError) as exc:
                 st.error(f"Không đọc được artifact giải thích: {exc}")
 
@@ -157,12 +163,16 @@ def _render_diagnosis(doctor_id: str, diagnosis: dict[str, Any]) -> None:
             st.info("Chưa có biểu đồ cho ca này.")
         else:
             try:
-                image, content_type = read_s3_artifact(str(plot_uri))
-                if content_type.startswith("image/"):
-                    st.image(image, use_container_width=True)
+                artifact = read_optional_s3_artifact(str(plot_uri))
+                if artifact is None:
+                    st.info("Chưa có biểu đồ cho ca này.")
                 else:
-                    st.warning(f"Artifact có kiểu {content_type}, không phải ảnh.")
-                    st.download_button("Tải artifact", image, file_name="ecg-plot")
+                    image, content_type = artifact
+                    if content_type.startswith("image/"):
+                        st.image(image, use_container_width=True)
+                    else:
+                        st.warning(f"Artifact có kiểu {content_type}, không phải ảnh.")
+                        st.download_button("Tải artifact", image, file_name="ecg-plot")
             except (ValueError, OSError, APIError, BotoCoreError, ClientError) as exc:
                 st.error(f"Không đọc được biểu đồ: {exc}")
 
@@ -183,6 +193,8 @@ def _render_diagnosis(doctor_id: str, diagnosis: dict[str, Any]) -> None:
                 st.error(f"Không thể gọi Groq: {exc}")
     if st.session_state.get(summary_key):
         st.info(st.session_state[summary_key])
+
+    _render_diagnosis_chat(doctor_id, diagnosis, explanation)
 
     st.markdown("#### Bác sĩ duyệt")
     with st.form(f"review_{diagnosis['id']}"):
@@ -206,6 +218,63 @@ def _render_diagnosis(doctor_id: str, diagnosis: dict[str, Any]) -> None:
             st.rerun()
         except (AccessDeniedError, ValueError, APIError) as exc:
             st.error(f"Không thể lưu duyệt: {exc}")
+
+
+def _render_diagnosis_chat(
+    doctor_id: str,
+    diagnosis: dict[str, Any],
+    explanation: Any,
+) -> None:
+    st.markdown("#### Hỏi đáp với AI về ca hiện tại")
+    patient = diagnosis.get("patient") or {}
+    diagnosis_id = str(diagnosis.get("id") or "")
+    patient_id = str(patient.get("id") or "")
+    if not diagnosis_id or not patient_id or str(diagnosis.get("doctor_id")) != str(doctor_id):
+        st.error("Không thể mở chat: ca chẩn đoán không khớp bác sĩ hoặc bệnh nhân hiện tại.")
+        return
+
+    history_key = f"diagnosis_chat:{doctor_id}:{patient_id}:{diagnosis_id}"
+    input_key = f"diagnosis_chat_input:{doctor_id}:{patient_id}:{diagnosis_id}"
+    history = st.session_state.setdefault(history_key, [])
+
+    if st.button("Xóa lịch sử chat ca này", key=f"clear_{history_key}"):
+        st.session_state.pop(history_key, None)
+        st.rerun()
+
+    for message in history:
+        if message.get("role") in {"user", "assistant"}:
+            with st.chat_message(message["role"]):
+                st.markdown(message.get("content", ""))
+
+    question = st.chat_input(
+        "Hỏi về kết quả của ca này...",
+        key=input_key,
+    )
+    if not question:
+        return
+
+    history.append({"role": "user", "content": question})
+    with st.chat_message("user"):
+        st.markdown(question)
+
+    try:
+        answer = answer_diagnosis_question(
+            LLMProvider(),
+            diagnosis,
+            explanation,
+            patient.get("clinical_context"),
+            history[:-1],
+            question,
+        )
+    except (LLMProviderError, OSError) as exc:
+        fallback = "Hiện chưa thể tạo câu trả lời. Vui lòng thử lại sau."
+        history.append({"role": "assistant", "content": fallback})
+        with st.chat_message("assistant"):
+            st.error(f"{fallback} ({exc})")
+    else:
+        history.append({"role": "assistant", "content": answer})
+        with st.chat_message("assistant"):
+            st.markdown(answer)
 
 
 def main() -> None:
@@ -237,13 +306,7 @@ def main() -> None:
         st.error(f"Không tải được danh sách chẩn đoán: {exc}")
         return
 
-    diagnoses.sort(
-        key=lambda item: (
-            item.get("review_status") != "pending",
-            str(item.get("created_at") or ""),
-        ),
-        reverse=False,
-    )
+    diagnoses = prioritize_pending_diagnoses(diagnoses)
     if not diagnoses:
         st.info("Không có ca chẩn đoán phù hợp bộ lọc.")
         return

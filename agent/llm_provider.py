@@ -82,7 +82,9 @@ class _OpenAICompatibleHTTPClient:
             data=json.dumps(payload).encode("utf-8"),
             headers={
                 "Content-Type": "application/json",
+                "Accept": "application/json",
                 "Authorization": f"Bearer {self._config.api_key}",
+                "User-Agent": "ecg-anomaly-detection-dashboard/1.0",
             },
             method="POST",
         )

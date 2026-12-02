@@ -10,6 +10,14 @@ _INJECTION_PATTERNS = [
     re.compile(r"pretend\s+you\s+are", re.IGNORECASE),
 ]
 
+_GENERAL_INFO_PATTERNS = [
+    re.compile(
+        r"\b(?:hệ thống|mô hình)\b.*"
+        r"\b(?:hoạt động thế nào|hoạt động ra sao|là gì|phân tích như thế nào)\b",
+        re.IGNORECASE,
+    ),
+]
+
 _PII_PATTERNS: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"\b[\w.+-]+@[\w-]+\.[\w.-]+\b"), "[EMAIL_REDACTED]"),
     (re.compile(r"\b(?:\+84|0)\d{8,10}\b"), "[PHONE_REDACTED]"),
@@ -37,7 +45,8 @@ def rule_guard_node(state: AgentState) -> AgentState:
 
     cleaned = raw_message.replace("---", " ").strip()
     normalized = cleaned.casefold()
-    is_query = any(
+    is_general_info = any(pattern.search(normalized) for pattern in _GENERAL_INFO_PATTERNS)
+    is_query = not is_general_info and any(
         keyword in normalized
         for keyword in ["patient", "ecg", "score", "review"]
     )

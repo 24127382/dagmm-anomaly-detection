@@ -43,6 +43,8 @@ def test_groq_request_uses_openai_compatible_payload_and_env_model(monkeypatch):
     assert request.full_url == "https://api.groq.com/openai/v1/chat/completions"
     assert request.get_header("Authorization") == "Bearer test-key"
     assert request.get_header("Content-type") == "application/json"
+    assert request.get_header("Accept") == "application/json"
+    assert request.get_header("User-agent") == "ecg-anomaly-detection-dashboard/1.0"
     assert body == {
         "model": "openai/gpt-oss-120b",
         "messages": [
@@ -65,22 +67,27 @@ def test_groq_requires_api_key(monkeypatch):
         provider.generate("Summarize")
 
 
-def test_groq_http_and_timeout_errors_are_explicit(monkeypatch):
+@pytest.mark.parametrize("status_code", [401, 404, 429, 500])
+def test_groq_http_errors_are_explicit(monkeypatch, status_code):
     config = LLMConfig(api_key="test-key")
     provider = LLMProvider(config)
 
     def http_error(*_args, **_kwargs):
         raise HTTPError(
             "https://api.groq.com/openai/v1/chat/completions",
-            429,
-            "rate limit",
+            status_code,
+            "request failed",
             {},
-            io.BytesIO(b'{"error":"rate limit"}'),
+            io.BytesIO(b'{"error":"request failed"}'),
         )
 
     monkeypatch.setattr("agent.llm_provider.urlopen", http_error)
-    with pytest.raises(LLMProviderError, match="HTTP 429"):
+    with pytest.raises(LLMProviderError, match=f"HTTP {status_code}"):
         provider.generate("Summarize")
+
+
+def test_groq_timeout_error_is_explicit(monkeypatch):
+    provider = LLMProvider(LLMConfig(api_key="test-key"))
 
     def timeout(*_args, **_kwargs):
         raise TimeoutError("timed out")

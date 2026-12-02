@@ -81,10 +81,28 @@ def test_update_review_is_scoped_and_status_validated():
     repo = ClinicalRepository(client)
     with pytest.raises(ValueError):
         repo.update_diagnosis_review("d1", "x1", "unknown")
-    updated = repo.update_diagnosis_review("d1", "x1", "accepted")
+    updated = repo.update_diagnosis_review("d1", "x1", "accepted", "Reviewed by doctor")
     assert updated["review_status"] == "accepted"
+    assert updated["doctor_note"] == "Reviewed by doctor"
+    assert datetime.fromisoformat(updated["reviewed_at"]).tzinfo is not None
     update_query = [q for q in client.queries if q.payload is not None][-1]
     assert ("doctor_id", "d1") in update_query.filters
+    assert update_query.payload["review_status"] == "accepted"
+    assert update_query.payload["reviewed_at"] == updated["reviewed_at"]
+
+
+def test_doctor_lookup_is_mapped_by_auth_user_id():
+    client = FakeClient({
+        "doctors": [
+            {"id": "d1", "auth_user_id": "auth-1", "display_name": "Doctor 1"},
+            {"id": "d2", "auth_user_id": "auth-2", "display_name": "Doctor 2"},
+        ],
+    })
+
+    doctor = ClinicalRepository(client).get_doctor_by_auth_user_id("auth-1")
+
+    assert doctor["id"] == "d1"
+    assert client.queries[-1].filters == [("auth_user_id", "auth-1")]
 
 
 def test_diagnosis_review_filter_rejects_unknown_status_and_filters_valid_status():
@@ -127,6 +145,7 @@ def test_doctor_diagnosis_list_is_scoped_and_includes_patient_metadata():
     assert diagnoses[0]["id"] == "x1"
     assert diagnoses[0]["patient"]["display_name"] == "Patient 1"
     assert ("doctor_id", "d1") in client.queries[-1].filters
+    assert ("review_status", "pending") in client.queries[-1].filters
 
 
 def test_review_update_sets_reviewed_at_for_final_decision():
