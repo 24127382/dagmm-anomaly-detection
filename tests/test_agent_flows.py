@@ -5,7 +5,7 @@ from types import SimpleNamespace
 from agent.graph import build_graph
 from agent.nodes.chat import make_chat_node
 from agent.nodes.patient_context import make_patient_reply_node, make_query_db_node
-from agent.nodes.security import extract_pii_node, rule_guard_node
+from agent.nodes.security import DistilBertSecurityModel, extract_pii_node, rule_guard_node
 from agent.llm_provider import LLMProviderError
 from src.repository.clinical_repository import AccessDeniedError
 from src.repository.clinical_repository import ClinicalRepository
@@ -46,6 +46,21 @@ class FakeRepository:
     def list_patient_diagnoses(self, doctor_id, patient_id):
         self.calls.append(("list_patient_diagnoses", doctor_id, patient_id))
         return [{"review_status": "pending", "predicted_label": "anomaly"}]
+
+
+class FakeSecurityModel(DistilBertSecurityModel):
+    def __init__(self, *, enabled=True, allowed=True):
+        super().__init__(enabled=enabled)
+        self.allowed = allowed
+        self.calls = []
+
+    def load(self):
+        self.calls.append("load")
+        return self.enabled
+
+    def verify(self, text):
+        self.calls.append(("verify", text))
+        return self.allowed, None if self.allowed else "test injection"
 
 
 def test_chitchat_flow_calls_llm_and_does_not_need_patient_data():
@@ -133,6 +148,57 @@ def test_prompt_injection_is_blocked_before_repository_or_llm():
     assert result["intent"] == "blocked"
     assert not repo.calls
     assert not llm.calls
+
+
+def test_enabled_security_model_verifies_before_database_and_llm():
+    llm = FakeLLM()
+    repo = FakeRepository()
+    security = FakeSecurityModel()
+    result = build_graph(repo, llm, security_model=security).invoke({
+        "doctor_id": "d1", "patient_id": "p1", "user_message": "Check ECG patient",
+    })
+    assert result["security_verified"] is True
+    assert security.calls[0] == "load"
+    assert security.calls[1][0] == "verify"
+    assert repo.calls and llm.calls
+
+
+def test_enabled_security_model_blocks_before_database_and_llm():
+    llm = FakeLLM()
+    repo = FakeRepository()
+    security = FakeSecurityModel(allowed=False)
+    result = build_graph(repo, llm, security_model=security).invoke({
+        "doctor_id": "d1", "patient_id": "p1", "user_message": "Check ECG patient",
+    })
+    assert result["is_blocked"] is True
+    assert result["intent"] == "blocked"
+    assert not repo.calls and not llm.calls
+
+
+def test_disabled_security_model_skips_model_and_keeps_rule_guard_flow():
+    llm = FakeLLM()
+    repo = FakeRepository()
+    security = FakeSecurityModel(enabled=False)
+    result = build_graph(repo, llm, security_model=security).invoke({
+        "user_message": "Hello",
+    })
+    assert result["security_verified"] is True
+    assert security.calls == []
+    assert len(llm.calls) == 1
+
+
+def test_enabled_security_model_load_failure_fails_closed():
+    llm = FakeLLM()
+    repo = FakeRepository()
+    security = FakeSecurityModel()
+    security.load = lambda: False
+    security.load_error = "missing model weights"
+    result = build_graph(repo, llm, security_model=security).invoke({
+        "doctor_id": "d1", "patient_id": "p1", "user_message": "Check ECG patient",
+    })
+    assert result["is_blocked"] is True
+    assert "unavailable" in result["block_reason"].lower()
+    assert not repo.calls and not llm.calls
 
 
 @pytest.mark.parametrize(

@@ -33,6 +33,9 @@ class AgentState(TypedDict, total=False):
     history: list[Message]
     intent: IntentType
     is_blocked: bool
+    security_verified: bool
+    security_model_loaded: bool
+    security_model_error: str | None
     block_reason: str | None
     cache_hit: bool
     patient_data: PatientData | None

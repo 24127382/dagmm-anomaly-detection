@@ -1,5 +1,9 @@
 # LangGraph Agent (`agent/`)
 
+## Current security routing
+
+The graph now runs `rule_guard -> load_security_model -> verify` before either `query_db` or `chat`. DistilBERT is opt-in through `SECURITY_MODEL_ENABLED` (default `false`) and loads a fine-tuned checkpoint from `SECURITY_MODEL_PATH` or `SECURITY_MODEL_ID`. When disabled, the existing regex guard remains active and the model verification is skipped. When enabled but unavailable or lacking an injection label mapping, the request is blocked before patient data or the LLM is accessed. The security training DAG uses only the explicitly configured public prompt-injection dataset; it does not collect patient uploads.
+
 Điều phối 2 luồng chính cho dự án: **general chat (`chitchat`)** và **secure patient-context retrieval (`query`)**, đi qua `LLMProvider` và lớp Repository/Service.
 
 ## State (`AgentState`)

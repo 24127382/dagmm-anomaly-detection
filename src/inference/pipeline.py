@@ -10,6 +10,8 @@ import numpy as np
 
 from src.data.preprocessing import extract_lead_signal, filter_savgol, segment_beats
 from src.storage.s3 import create_s3_client, upload_file
+from src.inference.plotting import save_ecg_plot
+from src.inference.scoring import scale_anomaly_score
 
 
 class InferenceE2E:
@@ -62,18 +64,34 @@ class InferenceE2E:
             explanation = (self.explainer.explain(segments, scores, indices=selected) if self.explainer else {"method": "none", "segments": []})
             top_label = int(labels[best_idx])
             record_key = str(metadata.get("id", patient_id))
+            score_info = scale_anomaly_score(float(scores[best_idx]))
+            plot_uri = None
             base_result = {
                 "patient_id": patient_id, "record_id": metadata.get("id"), "storage_uri": metadata.get("storage_uri"),
                 "sampling_rate": int(loaded.get("sampling_rate", 360)), "num_segments": int(len(segments)),
-                "anomaly_score": float(scores[best_idx]), "predicted_label": "anomaly" if top_label else "normal",
+                "anomaly_score": score_info["score"], "anomaly_score_raw": float(scores[best_idx]),
+                "anomaly_score_scale": score_info["scale"], "anomaly_score_severity": score_info["severity"],
+                "anomaly_score_note": "Model anomaly score (0-100), not a medical probability.",
+                "predicted_label": "anomaly" if top_label else "normal",
                 "predicted_label_id": top_label, "threshold": float(prediction["threshold"]),
                 "model_version": prediction.get("model_version", model_version), "explanation": explanation,
                 "review_status": "pending", "artifact_uris": {},
             }
             if bucket:
                 explanation_uri = self._upload_json(explanation, bucket, f"ecg/artifacts/{patient_id}/{record_key}/explanation.json")
-                summary_uri = self._upload_json({k: v for k, v in base_result.items() if k != "artifact_uris"}, bucket, f"ecg/artifacts/{patient_id}/{record_key}/inference.json")
-                base_result["artifact_uris"] = {"explanation_uri": explanation_uri, "result_uri": summary_uri}
+                with tempfile.TemporaryDirectory(prefix="ecg-inference-plot-") as tmp:
+                    plot_path = save_ecg_plot(filtered, int(loaded.get("sampling_rate", 360)),
+                                              Path(tmp) / "ecg.png", title=f"ECG record {record_key}")
+                    plot_uri = upload_file(plot_path, bucket, f"ecg/artifacts/{patient_id}/{record_key}/ecg.png",
+                                           client=self.s3_client or create_s3_client(), content_type="image/png")
+                summary_key = f"ecg/artifacts/{patient_id}/{record_key}/inference.json"
+                base_result["artifact_uris"] = {
+                    "explanation_uri": explanation_uri,
+                    "plot_uri": plot_uri,
+                    "result_uri": f"s3://{bucket}/{summary_key}",
+                }
+                summary_uri = self._upload_json(base_result, bucket, summary_key)
+                base_result["artifact_uris"]["result_uri"] = summary_uri
             if persist:
                 if not bucket:
                     raise ValueError("artifact_bucket is required to upload diagnosis artifacts")
@@ -81,6 +99,7 @@ class InferenceE2E:
                     doctor_id, patient_id, str(metadata["id"]),
                     model_version=str(base_result["model_version"]), anomaly_score=base_result["anomaly_score"],
                     predicted_label=base_result["predicted_label"], explanation_uri=base_result["artifact_uris"].get("explanation_uri"),
+                    plot_uri=base_result["artifact_uris"].get("plot_uri"),
                 )
                 base_result["diagnosis"] = diagnosis
             results.append(base_result)

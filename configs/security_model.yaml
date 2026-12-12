@@ -1,0 +1,28 @@
+dataset:
+  id: 3nesdeniz/agentic-prompt-injection-boundary-pairs
+  split: train
+  eval_split: null
+  text_column: text
+  label_column: label
+  family_columns: [attack_family, category]
+
+model:
+  id: distilbert-base-uncased
+  enabled_by_default: false
+  threshold: 0.5
+  attack_label_ids: [1]
+  output_dir: artifacts/security-model
+
+training:
+  epochs: 3
+  batch_size: 16
+  learning_rate: 0.00002
+  smoke_test:
+    enabled: true
+    epochs: 1
+    max_samples: 128
+    max_eval_samples: 64
+
+huggingface:
+  cache_dir: data/hf-cache
+  token_env: HF_TOKEN

@@ -18,7 +18,9 @@ services:
       - ./airflow/dags:/opt/airflow/dags
       - ./airflow/logs:/opt/airflow/logs
       - ./src:/opt/airflow/src
+      - ./agent:/opt/airflow/agent
       - ./configs:/opt/airflow/configs
       - ./data:/opt/airflow/data
       - ./artifacts:/opt/airflow/artifacts
+      - ./data/hf-cache:/opt/airflow/data/hf-cache
     command: standalone

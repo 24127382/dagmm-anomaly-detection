@@ -14,3 +14,7 @@ streamlit
 boto3
 shap
 lime
+transformers>=4.40.0
+datasets>=2.18.0
+huggingface-hub>=0.22.0
+matplotlib>=3.7.0

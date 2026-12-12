@@ -22,6 +22,7 @@ from supabase_auth.errors import AuthError
 
 from agent.llm_provider import LLMProvider, LLMProviderError
 from doctor_dashboard.service import (
+    anomaly_score_view,
     answer_diagnosis_question,
     create_repository,
     decode_explanation,
@@ -118,8 +119,10 @@ def _render_diagnosis(doctor_id: str, diagnosis: dict[str, Any]) -> None:
     columns = st.columns(4)
     columns[0].metric("Record", str(diagnosis.get("record_id") or "—"))
     columns[1].metric("Model", str(diagnosis.get("model_version") or "—"))
-    score = diagnosis.get("anomaly_score")
-    columns[2].metric("Anomaly score", f"{score:.5g}" if isinstance(score, (int, float)) else "—")
+    score_view = anomaly_score_view(diagnosis)
+    columns[2].metric("Điểm bất thường (0–100)", f"{score_view['score']:.2f}" if isinstance(score_view["score"], (int, float)) else "—",
+                      delta=score_view["severity"])
+    st.caption(score_view["note"])
     columns[3].metric("Dự đoán", str(diagnosis.get("predicted_label") or "—"))
     st.write(
         f"**Trạng thái:** {diagnosis.get('review_status', '—')}  \n"
@@ -318,7 +321,8 @@ def main() -> None:
                 "Mã ngoài": (row.get("patient") or {}).get("external_code"),
                 "Record": row.get("record_id"),
                 "Model": row.get("model_version"),
-                "Anomaly score": row.get("anomaly_score"),
+                "Điểm bất thường (0–100)": anomaly_score_view(row)["score"],
+                "Mức độ": anomaly_score_view(row)["severity"],
                 "Dự đoán": row.get("predicted_label"),
                 "Trạng thái": row.get("review_status"),
                 "Tạo lúc": row.get("created_at"),

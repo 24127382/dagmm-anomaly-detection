@@ -7,6 +7,30 @@ from typing import Any
 from agent.llm_provider import LLMProvider
 from src.repository.clinical_repository import ClinicalRepository
 from src.storage.s3 import create_s3_client, parse_s3_uri
+from src.inference.scoring import scale_anomaly_score
+
+
+def anomaly_score_view(diagnosis: dict[str, Any]) -> dict[str, Any]:
+    """Normalize new 0..100 and legacy raw-score rows for presentation."""
+    score = diagnosis.get("anomaly_score")
+    note = "Model anomaly score; not a medical probability."
+    if not isinstance(score, (int, float)):
+        return {"score": None, "severity": None, "note": note}
+    raw = diagnosis.get("anomaly_score_raw")
+    if raw is not None:
+        view = scale_anomaly_score(float(raw))
+        return {"score": float(score), "severity": view["severity"],
+                "note": "Model anomaly score (0-100); not a medical probability."}
+    if 0.0 <= float(score) <= 100.0:
+        value = float(score)
+        medium = float(os.getenv("ANOMALY_SCORE_MEDIUM_THRESHOLD", "35"))
+        high = float(os.getenv("ANOMALY_SCORE_HIGH_THRESHOLD", "70"))
+        severity = "Low" if value < medium else "Medium" if value < high else "High"
+        return {"score": value, "severity": severity,
+                "note": "Model anomaly score (0-100); not a medical probability."}
+    view = scale_anomaly_score(float(score))
+    return {"score": view["score"], "severity": view["severity"],
+            "note": "Scaled legacy model anomaly score (0-100); not a medical probability."}
 
 
 def create_repository() -> ClinicalRepository:
@@ -52,6 +76,7 @@ def summarize_diagnosis(
 
     allowed_facts = {
         "anomaly_score": diagnosis.get("anomaly_score"),
+        "anomaly_score_interpretation": anomaly_score_view(diagnosis),
         "predicted_label": diagnosis.get("predicted_label"),
         "explanation": explanation,
         "clinical_context": clinical_context,
@@ -67,6 +92,7 @@ def summarize_diagnosis(
         f"{data}",
         system_prompt=(
             "Bạn hỗ trợ bác sĩ rà soát kết quả phát hiện bất thường ECG. "
+            "anomaly_score là điểm mô hình, không phải xác suất y khoa. "
             "Chỉ được dựa trên anomaly_score, predicted_label, artifact giải thích "
             "và clinical_context nếu có. Không kết luận bệnh và không tự tạo tiền sử."
         ),
@@ -83,6 +109,7 @@ def answer_diagnosis_question(
 ) -> str:
     allowed_facts = {
         "anomaly_score": diagnosis.get("anomaly_score"),
+        "anomaly_score_interpretation": anomaly_score_view(diagnosis),
         "predicted_label": diagnosis.get("predicted_label"),
         "explanation": explanation,
         "clinical_context": clinical_context,
@@ -96,6 +123,7 @@ def answer_diagnosis_question(
             "role": "system",
             "content": (
                 "Bạn hỗ trợ bác sĩ trao đổi về kết quả phát hiện bất thường ECG. "
+                "anomaly_score là điểm mô hình, không phải xác suất y khoa. "
                 "Chỉ dựa trên anomaly_score, predicted_label, artifact giải thích "
                 "và clinical_context được cung cấp; không dùng hoặc suy đoán từ "
                 "dữ liệu ECG thô hay annotation .atr. Không kết luận bệnh; nói rõ "

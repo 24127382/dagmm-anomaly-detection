@@ -4,6 +4,7 @@ from io import BytesIO
 import pytest
 
 from app.doctor_dashboard.service import (
+    anomaly_score_view,
     answer_diagnosis_question,
     prioritize_pending_diagnoses,
     read_optional_s3_artifact,
@@ -43,11 +44,13 @@ def test_groq_summary_receives_only_permitted_diagnosis_facts():
     assert summary == "Tóm tắt hỗ trợ"
     assert set(supplied_facts) == {
         "anomaly_score",
+        "anomaly_score_interpretation",
         "predicted_label",
         "explanation",
         "clinical_context",
     }
     assert supplied_facts["anomaly_score"] == 0.91
+    assert supplied_facts["anomaly_score_interpretation"]["note"].endswith("not a medical probability.")
     assert "private note" not in provider.prompt
     assert ".atr" not in provider.prompt
 
@@ -159,3 +162,10 @@ def test_summary_rejects_missing_explanation_without_calling_llm():
             {"anomaly_score": 0.1, "predicted_label": "normal"},
             None,
         )
+
+
+def test_anomaly_score_view_handles_scaled_and_legacy_values():
+    assert anomaly_score_view({"anomaly_score": 82.5})["severity"] == "High"
+    legacy = anomaly_score_view({"anomaly_score": 4.0})
+    assert 0.0 <= legacy["score"] <= 100.0
+    assert "not a medical probability" in legacy["note"]

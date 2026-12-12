@@ -27,13 +27,16 @@ def create_s3_client():
     return boto3.client("s3", **kwargs)
 
 
-def upload_file(local_path: str | Path, bucket: str, key: str, *, client=None) -> str:
+def upload_file(local_path: str | Path, bucket: str, key: str, *, client=None, content_type: str | None = None) -> str:
     """Upload a file and return its s3:// URI."""
     path = Path(local_path)
     if not path.is_file():
         raise FileNotFoundError(path)
     client = client or create_s3_client()
-    client.upload_file(str(path), bucket, key)
+    if content_type:
+        client.upload_file(str(path), bucket, key, ExtraArgs={"ContentType": content_type})
+    else:
+        client.upload_file(str(path), bucket, key)
     return f"s3://{bucket}/{key}"
 
 
