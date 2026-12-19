@@ -70,6 +70,33 @@ class ClinicalRepository:
 
         return patient
 
+    def get_patient_by_id_or_external_code(self, value: str) -> dict[str, Any] | None:
+        """Resolve a patient by internal ID or demo-facing external code."""
+        if not value:
+            return None
+        for field in ("id", "external_code"):
+            result = self._client.table("patients").select(
+                "id, external_code, primary_doctor_id, display_name, clinical_context, created_at"
+            ).eq(field, value).limit(1).execute()
+            rows = result.data or []
+            if rows:
+                return rows[0]
+        return None
+
+    def create_ecg_record(
+        self, patient_id: str, *, record_id: str, storage_uri: str,
+        sampling_rate: int, preprocessing_version: str,
+    ) -> dict[str, Any]:
+        """Register a privately stored ECG record for the patient's primary doctor."""
+        if not patient_id or not record_id or not storage_uri.startswith("s3://"):
+            raise ValueError("Patient, record ID, and private s3:// URI are required.")
+        payload = {
+            "id": record_id, "patient_id": patient_id, "storage_uri": storage_uri,
+            "sampling_rate": int(sampling_rate), "preprocessing_version": preprocessing_version,
+        }
+        result = self._client.table("ecg_records").insert(payload).execute()
+        rows = result.data or []
+        return rows[0] if rows else payload
     # --- 3. Patients & ECG records ---
 
     def list_patients_for_doctor(self, doctor_id: str) -> list[dict[str, Any]]:
