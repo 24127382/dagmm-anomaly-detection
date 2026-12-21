@@ -13,7 +13,8 @@ from src.storage.s3 import create_s3_client, upload_file
 
 
 def search_or_create_patient(repository, *, external_code: str | None, display_name: str,
-                             primary_doctor_id: str, clinical_context: Any = None) -> dict[str, Any]:
+                             primary_doctor_id: str, clinical_context: Any = None,
+                             staff_id: str | None = None) -> dict[str, Any]:
     """Match exact external code first, then name; create with a selected doctor."""
     client = repository._client
     code = (external_code or "").strip()
@@ -22,16 +23,23 @@ def search_or_create_patient(repository, *, external_code: str | None, display_n
         raise ValueError("Tên hiển thị bệnh nhân không được để trống.")
     if not primary_doctor_id:
         raise ValueError("Cần chọn bác sĩ phụ trách.")
+    if not staff_id:
+        raise ValueError("Staff authentication is required.")
+    repository.assert_staff_assigned_to_doctor(staff_id, primary_doctor_id)
     if code:
         rows = client.table("patients").select(
             "id, external_code, primary_doctor_id, display_name, clinical_context, created_at"
         ).eq("external_code", code).limit(1).execute().data or []
         if rows:
+            if str(rows[0].get("primary_doctor_id")) != str(primary_doctor_id):
+                raise ValueError("Patient is not assigned to the selected doctor.")
             return rows[0]
     rows = client.table("patients").select(
         "id, external_code, primary_doctor_id, display_name, clinical_context, created_at"
     ).ilike("display_name", name).limit(1).execute().data or []
     if rows:
+        if str(rows[0].get("primary_doctor_id")) != str(primary_doctor_id):
+            raise ValueError("Patient is not assigned to the selected doctor.")
         return rows[0]
     doctor_rows = client.table("doctors").select("id").eq("id", primary_doctor_id).limit(1).execute().data or []
     if not doctor_rows:

@@ -67,6 +67,10 @@ Repository gồm ba luồng chính:
 
 ## Cài đặt và cấu hình
 
+### Staff authentication and row security
+
+Apply `supabase/migrations/002_staff_and_rls.sql` after the existing core schema. Create a `public.staff` row linked to each staff member's Supabase Auth user and add that row's permitted doctors to `public.staff_doctors`. Intake signs in with Supabase Auth and uses the user's JWT to list assigned doctors and create or match patients. S3 uploads and post-inference diagnosis persistence remain on the trusted server/worker service-role path. Doctor Dashboard clinical reads and review updates use the signed-in doctor's JWT. Set `DASHBOARD_ALLOW_SERVICE_ROLE_FALLBACK=true` only for explicit local/test compatibility; never enable it in a user-facing deployment. Configure `SUPABASE_URL`, `SUPABASE_ANON_KEY` (or `SUPABASE_PUBLISHABLE_KEY`), and the server-only `SUPABASE_SERVICE_ROLE_KEY`.
+
 Chạy từ thư mục gốc repository (ví dụ trên PowerShell):
 
 ```powershell

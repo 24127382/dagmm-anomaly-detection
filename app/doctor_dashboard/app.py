@@ -33,9 +33,8 @@ from doctor_dashboard.service import (
 from src.repository.clinical_repository import AccessDeniedError
 
 
-@st.cache_resource
 def get_repository():
-    return create_repository()
+    return create_repository(st.session_state.get("access_token"))
 
 
 def _supabase_auth_settings() -> tuple[str, str]:
@@ -63,7 +62,10 @@ def _show_login() -> None:
         if response.user is None or response.session is None:
             st.error("Supabase Auth không trả về phiên đăng nhập hợp lệ.")
             return
-        doctor = get_repository().get_doctor_by_auth_user_id(str(response.user.id))
+        client = create_client(url, anon_key)
+        client.postgrest.auth(response.session.access_token)
+        from src.repository.clinical_repository import ClinicalRepository
+        doctor = ClinicalRepository(client).get_doctor_by_auth_user_id(str(response.user.id))
         if doctor is None:
             st.error("Tài khoản chưa được liên kết với bản ghi doctors.")
             return

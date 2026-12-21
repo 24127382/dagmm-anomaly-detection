@@ -105,6 +105,20 @@ def test_doctor_lookup_is_mapped_by_auth_user_id():
     assert client.queries[-1].filters == [("auth_user_id", "auth-1")]
 
 
+def test_staff_doctor_assignment_lookup_and_denial():
+    client = FakeClient({
+        "staff": [{"id": "s1", "auth_user_id": "auth-s1", "active": True}],
+        "staff_doctors": [{"staff_id": "s1", "doctor_id": "d1"}],
+        "doctors": [{"id": "d1", "display_name": "Doctor 1"}, {"id": "d2", "display_name": "Doctor 2"}],
+    })
+    repo = ClinicalRepository(client)
+    assert repo.get_staff_by_auth_user_id("auth-s1")["id"] == "s1"
+    assert [doctor["id"] for doctor in repo.list_doctors_for_staff("s1")] == ["d1"]
+    repo.assert_staff_assigned_to_doctor("s1", "d1")
+    with pytest.raises(AccessDeniedError):
+        repo.assert_staff_assigned_to_doctor("s1", "d2")
+
+
 def test_diagnosis_review_filter_rejects_unknown_status_and_filters_valid_status():
     client = FakeClient({
         "patients": [{"id": "p1", "primary_doctor_id": "d1"}],

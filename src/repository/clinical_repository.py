@@ -47,6 +47,27 @@ class ClinicalRepository:
         rows = res.data or []
         return rows[0] if rows else None
 
+    def get_staff_by_auth_user_id(self, auth_user_id: str) -> dict[str, Any] | None:
+        rows = (self._client.table("staff").select("id, auth_user_id, display_name, active")
+                .eq("auth_user_id", auth_user_id).limit(1).execute().data or [])
+        return rows[0] if rows else None
+
+    def list_doctors_for_staff(self, staff_id: str) -> list[dict[str, Any]]:
+        assignments = (self._client.table("staff_doctors").select("doctor_id")
+                       .eq("staff_id", staff_id).execute().data or [])
+        doctor_ids = [row["doctor_id"] for row in assignments if row.get("doctor_id")]
+        if not doctor_ids:
+            return []
+        return (self._client.table("doctors").select("id, display_name")
+                .in_("id", doctor_ids).order("display_name").execute().data or [])
+
+    def assert_staff_assigned_to_doctor(self, staff_id: str, doctor_id: str) -> None:
+        if not staff_id or not doctor_id:
+            raise AccessDeniedError("Staff assignment not found.")
+        rows = (self._client.table("staff_doctors").select("staff_id, doctor_id")
+                .eq("staff_id", staff_id).eq("doctor_id", doctor_id).limit(1).execute().data or [])
+        if not rows:
+            raise AccessDeniedError("Staff is not assigned to this doctor.")
     # --- 2. Access boundary helper ---
 
     def assert_patient_access(self, doctor_id: str, patient_id: str) -> dict[str, Any]:

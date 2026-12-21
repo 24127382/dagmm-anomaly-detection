@@ -34,14 +34,28 @@ def anomaly_score_view(diagnosis: dict[str, Any]) -> dict[str, Any]:
             "note": "Scaled legacy model anomaly score (0-100); not a medical probability."}
 
 
-def create_repository() -> ClinicalRepository:
+def create_repository(access_token: str | None = None) -> ClinicalRepository:
     from supabase import create_client
 
     url = os.getenv("SUPABASE_URL")
-    service_key = os.getenv("SUPABASE_SERVICE_ROLE_KEY")
-    if not url or not service_key:
-        raise ValueError("Set SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY on the dashboard server.")
-    return ClinicalRepository(create_client(url, service_key))
+    public_key = os.getenv("SUPABASE_ANON_KEY") or os.getenv("SUPABASE_PUBLISHABLE_KEY") or os.getenv("SUPABASE_KEY")
+    if not url:
+        raise ValueError("Set SUPABASE_URL for dashboard clinical access.")
+    if access_token:
+        if not public_key:
+            raise ValueError("Set SUPABASE_ANON_KEY for dashboard clinical access.")
+        client = create_client(url, public_key)
+        client.postgrest.auth(access_token)
+    elif os.getenv("DASHBOARD_ALLOW_SERVICE_ROLE_FALLBACK", "false").lower() == "true":
+        service_key = os.getenv("SUPABASE_SERVICE_ROLE_KEY")
+        if not service_key:
+            raise ValueError("DASHBOARD_ALLOW_SERVICE_ROLE_FALLBACK requires SUPABASE_SERVICE_ROLE_KEY.")
+        client = create_client(url, service_key)
+    else:
+        if not public_key:
+            raise ValueError("Set SUPABASE_ANON_KEY for dashboard clinical access.")
+        raise ValueError("A signed-in doctor access token is required for dashboard clinical access.")
+    return ClinicalRepository(client)
 
 
 def read_s3_artifact(uri: str) -> tuple[bytes, str]:
