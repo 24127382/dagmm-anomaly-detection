@@ -8,6 +8,7 @@ from agent.llm_provider import LLMProvider
 from src.repository.clinical_repository import ClinicalRepository
 from src.storage.s3 import create_s3_client, parse_s3_uri
 from src.inference.scoring import scale_anomaly_score
+from agent.nodes.security import extract_pii_node, rule_guard_node, security_model_from_env
 
 
 def anomaly_score_view(diagnosis: dict[str, Any]) -> dict[str, Any]:
@@ -118,6 +119,19 @@ def answer_diagnosis_question(
     if len(context) > 12000:
         context = context[:12000] + "\n[truncated]"
 
+    guarded = rule_guard_node({"user_message": question})
+    if guarded.get("is_blocked"):
+        return guarded.get("reply", "Yêu cầu bị chặn bởi bước xác minh an toàn.")
+    security_model = security_model_from_env()
+    if security_model.enabled:
+        allowed, _reason = security_model.verify(question)
+        if not allowed:
+            return "Yêu cầu bị chặn bởi bước xác minh an toàn."
+    question = extract_pii_node({"user_message": guarded["user_message"]})["user_message"]
+    safe_history = []
+    for item in history:
+        if item.get("role") in {"user", "assistant"} and isinstance(item.get("content"), str):
+            safe_history.append({"role": item["role"], "content": extract_pii_node({"user_message": item["content"]})["user_message"]})
     messages = [
         {
             "role": "system",
@@ -139,9 +153,7 @@ def answer_diagnosis_question(
     ]
     messages.extend(
         {"role": item["role"], "content": item["content"]}
-        for item in history
-        if item.get("role") in {"user", "assistant"}
-        and isinstance(item.get("content"), str)
+        for item in safe_history
     )
     messages.append({"role": "user", "content": question})
     return provider.generate("", messages=messages)

@@ -56,9 +56,12 @@ def test_e2e_uploads_plot_and_persists_plot_uri_and_scaled_score(monkeypatch):
     assert diagnosis["artifact_uris"]["plot_uri"]
     assert uploaded == ["ecg/artifacts/p1/r1/ecg.png"]
     assert repository.payload["plot_uri"].endswith("/ecg.png")
+    assert diagnosis["artifact_uris"]["explanation_uri"].endswith("/explanation.json")
+    assert repository.payload["explanation_uri"] == diagnosis["artifact_uris"]["explanation_uri"]
     assert repository.payload["anomaly_score"] == diagnosis["anomaly_score"]
     assert 0 <= diagnosis["anomaly_score"] <= 100
     summary = next(payload for key, payload in artifacts if key.endswith("inference.json"))
     assert summary["anomaly_score_raw"] == 1.0
     assert summary["artifact_uris"]["plot_uri"] == repository.payload["plot_uri"]
+    assert summary["artifact_uris"]["explanation_uri"] == repository.payload["explanation_uri"]
     assert json.loads(json.dumps(summary))["anomaly_score_note"].endswith("not a medical probability.")
