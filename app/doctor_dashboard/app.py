@@ -39,7 +39,7 @@ def get_repository():
 
 def _supabase_auth_settings() -> tuple[str, str]:
     url = os.getenv("SUPABASE_URL")
-    anon_key = os.getenv("SUPABASE_ANON_KEY") or os.getenv("SUPABASE_KEY")
+    anon_key = os.getenv("SUPABASE_ANON_KEY") or os.getenv("SUPABASE_PUBLISHABLE_KEY")
     if not url or not anon_key:
         raise ValueError("Set SUPABASE_URL and SUPABASE_ANON_KEY for doctor sign-in.")
     return url, anon_key
