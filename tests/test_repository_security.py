@@ -174,3 +174,33 @@ def test_review_update_sets_reviewed_at_for_final_decision():
     update_query = [query for query in client.queries if query.payload is not None][-1]
     assert datetime.fromisoformat(update_query.payload["reviewed_at"]).tzinfo is not None
     assert update_query.payload["doctor_note"] == "Reviewed"
+
+
+def test_load_patient_bundle_queries_each_table_at_most_once():
+    client = FakeClient({
+        "patients": [{"id": "p1", "primary_doctor_id": "d1", "clinical_context": {"age": 50}}],
+        "ecg_records": [{"id": "r1", "patient_id": "p1", "storage_uri": "s3://private/r1"}],
+        "diagnoses": [{"id": "x1", "record_id": "r1", "doctor_id": "d1", "review_status": "pending"}],
+    })
+
+    bundle = ClinicalRepository(client).load_patient_bundle_for_doctor("d1", "p1", review_status="pending")
+
+    assert bundle["patient"]["id"] == "p1"
+    assert [row["id"] for row in bundle["ecg_records"]] == ["r1"]
+    assert [row["id"] for row in bundle["diagnoses"]] == ["x1"]
+    assert [query.table_name for query in client.queries].count("patients") == 1
+    assert [query.table_name for query in client.queries].count("ecg_records") == 1
+    assert [query.table_name for query in client.queries].count("diagnoses") == 1
+    assert ("review_status", "pending") in client.queries[-1].filters
+
+
+def test_load_patient_bundle_denies_before_querying_clinical_records():
+    client = FakeClient({
+        "patients": [{"id": "p1", "primary_doctor_id": "d1"}],
+        "ecg_records": [{"id": "r1", "patient_id": "p1"}],
+    })
+
+    with pytest.raises(AccessDeniedError):
+        ClinicalRepository(client).load_patient_bundle_for_doctor("d2", "p1")
+
+    assert [query.table_name for query in client.queries] == ["patients"]

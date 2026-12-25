@@ -145,6 +145,74 @@ class ClinicalRepository:
         )
         return res.data or []
 
+    def load_patient_bundle_for_doctor(
+        self,
+        doctor_id: str,
+        patient_id: str,
+        review_status: str | None = None,
+        include_ecg: bool = True,
+        include_diagnoses: bool = True,
+    ) -> dict[str, Any]:
+        """Load an authorized patient bundle with at most one query per table."""
+        patient = self.assert_patient_access(doctor_id=doctor_id, patient_id=patient_id)
+        ecg_records: list[dict[str, Any]] = []
+        diagnoses: list[dict[str, Any]] = []
+        warnings: list[str] = []
+
+        records_loaded = False
+        if include_ecg or include_diagnoses:
+            record_result = (
+                self._client.table("ecg_records")
+                .select("id, patient_id, storage_uri, sampling_rate, preprocessing_version, created_at")
+                .eq("patient_id", patient_id)
+                .order("created_at", desc=True)
+                .execute()
+            )
+            all_records = record_result.data or []
+            records_loaded = True
+            if include_ecg:
+                ecg_records = all_records
+
+        if include_diagnoses:
+            record_ids = [record["id"] for record in all_records if record.get("id")]
+            if record_ids:
+                if review_status is not None and review_status not in {"pending", "accepted", "rejected"}:
+                    raise ValueError(f"Invalid review_status: {review_status}")
+                query = (
+                    self._client.table("diagnoses")
+                    .select(
+                        "id, record_id, doctor_id, model_version, anomaly_score, predicted_label, "
+                        "explanation_uri, plot_uri, review_status, doctor_note, reviewed_at, created_at"
+                    )
+                    .in_("record_id", record_ids)
+                    .eq("doctor_id", doctor_id)
+                    .order("created_at", desc=True)
+                )
+                if review_status is not None:
+                    query = query.eq("review_status", review_status)
+                diagnoses = query.execute().data or []
+            elif review_status is not None and review_status not in {"pending", "accepted", "rejected"}:
+                raise ValueError(f"Invalid review_status: {review_status}")
+
+        if not patient.get("clinical_context"):
+            warnings.append("clinical_context_missing")
+        if include_ecg and not ecg_records:
+            warnings.append("ecg_records_missing")
+        if include_diagnoses and not diagnoses:
+            warnings.append("diagnoses_missing")
+        if not include_ecg:
+            warnings.append("ecg_records_not_requested")
+        if not include_diagnoses:
+            warnings.append("diagnoses_not_requested")
+        if not records_loaded and not include_ecg and not include_diagnoses:
+            warnings.append("clinical_records_not_requested")
+
+        return {
+            "patient": patient,
+            "ecg_records": ecg_records,
+            "diagnoses": diagnoses,
+            "warnings": warnings,
+        }
     # --- 4. Diagnoses / Model findings & review ---
 
     def list_patient_diagnoses(

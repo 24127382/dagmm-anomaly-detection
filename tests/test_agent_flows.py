@@ -33,6 +33,16 @@ class FakeRepository:
         self.deny = deny
         self.calls = []
 
+    def load_patient_bundle_for_doctor(self, doctor_id, patient_id, **_kwargs):
+        self.calls.append(("load_patient_bundle_for_doctor", doctor_id, patient_id))
+        if self.deny:
+            raise AccessDeniedError()
+        return {
+            "patient": {"id": patient_id, "display_name": "Patient A", "clinical_context": {}},
+            "ecg_records": [{"id": "ecg1"}],
+            "diagnoses": [{"review_status": "pending", "predicted_label": "anomaly"}],
+            "warnings": [],
+        }
     def get_patient_context(self, doctor_id, patient_id):
         self.calls.append(("get_patient_context", doctor_id, patient_id))
         if self.deny:

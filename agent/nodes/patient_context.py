@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import os
+
 from typing import Any
 
 from agent.llm_provider import LLMProvider, LLMProviderError
@@ -29,10 +31,15 @@ def make_query_db_node(repo: ClinicalRepository) -> Any:
             }
 
         try:
-            patient = repo.get_patient_context(doctor_id=doctor_id, patient_id=patient_id)
-            records = repo.list_ecg_records(doctor_id=doctor_id, patient_id=patient_id)
-            diagnoses = repo.list_patient_diagnoses(doctor_id=doctor_id, patient_id=patient_id)
-        except AccessDeniedError:
+            if os.getenv("USE_MCP_QUERY_DB", "false").strip().lower() in {"1", "true", "yes", "on"}:
+                from agent.mcp_client import get_patient_clinical_bundle
+                bundle = get_patient_clinical_bundle(patient_id=patient_id)
+            else:
+                bundle = repo.load_patient_bundle_for_doctor(doctor_id=doctor_id, patient_id=patient_id)
+            patient = bundle["patient"]
+            records = bundle["ecg_records"]
+            diagnoses = bundle["diagnoses"]
+        except (AccessDeniedError, RuntimeError):
             return {
                 "intent": "blocked",
                 "is_blocked": True,
