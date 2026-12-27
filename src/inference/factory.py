@@ -15,8 +15,11 @@ def get_inference(repository):
     from src.model.inference import AnomalyModel
     from src.storage.s3 import create_s3_client
 
-    checkpoint = Path(os.getenv("ECG_MODEL_CHECKPOINT", ROOT / "artifacts/dagmm_ecg_model.pth"))
-    if not checkpoint.is_file():
+    checkpoint_uri = os.getenv("DAGMM_CHECKPOINT_S3_URI", "").strip()
+    checkpoint = checkpoint_uri or os.getenv("ECG_MODEL_CHECKPOINT") or os.getenv(
+        "MODEL_PATH", str(ROOT / "artifacts/dagmm_ecg_model.pth")
+    )
+    if not str(checkpoint).startswith("s3://") and not Path(checkpoint).is_file():
         raise FileNotFoundError(f"Không tìm thấy checkpoint: {checkpoint}")
     s3_client = create_s3_client()
     device = "cuda" if torch.cuda.is_available() else "cpu"

@@ -2,7 +2,8 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import Any, Mapping
+from contextlib import nullcontext
 
 import numpy as np
 import torch
@@ -12,23 +13,88 @@ from src.model.dagmm import DaGMM
 
 
 class AnomalyModel:
-    def __init__(self, model: DaGMM, device: str | torch.device = "cpu", threshold: float | None = None, model_version: str = "dagmm") -> None:
+    def __init__(self, model: DaGMM, device: str | torch.device = "cpu", threshold: float | None = None, model_version: str = "dagmm", scaler=None) -> None:
         self.model = model.to(device)
         self.device = torch.device(device)
         self.model.eval()
         self.threshold = threshold
         self.model_version = model_version
+        self.scaler = scaler
 
     @classmethod
     def from_checkpoint(cls, path: str | Path, *, device: str | torch.device = "cpu", threshold: float | None = None, model_version: str | None = None):
-        checkpoint = torch.load(path, map_location=device, weights_only=False)
-        state = checkpoint.get("model_state_dict", checkpoint.get("state_dict", checkpoint))
-        input_dim = int(checkpoint.get("input_dim", state["encoder.0.weight"].shape[1]))
-        n_gmm = int(checkpoint.get("n_gmm", state.get("phi", torch.empty(2)).numel()))
-        latent_dim = int(checkpoint.get("latent_dim", state["encoder.6.weight"].shape[0]))
-        model = DaGMM(input_dim=input_dim, n_gmm=n_gmm, latent_dim=latent_dim)
-        model.load_state_dict(state, strict=True)  # phi/mu/cov are buffers in checkpoints.
-        return cls(model, device=device, threshold=threshold, model_version=model_version or Path(path).stem)
+        source = str(path)
+        if source.startswith("s3://"):
+            from src.storage.s3 import cached_s3_file
+            cache_context = cached_s3_file(source)
+        else:
+            cache_context = nullcontext(Path(path))
+        with cache_context as checkpoint_path:
+            checkpoint_path = Path(checkpoint_path)
+            if not checkpoint_path.is_file() or checkpoint_path.stat().st_size <= 0:
+                raise ValueError(f"DAGMM checkpoint is missing or empty: {checkpoint_path}")
+            try:
+                checkpoint = torch.load(checkpoint_path, map_location=device, weights_only=False)
+            except Exception as exc:
+                raise ValueError(f"Could not read DAGMM checkpoint {checkpoint_path}: {type(exc).__name__}: {exc}") from exc
+            if not isinstance(checkpoint, Mapping):
+                raise ValueError(
+                    f"Unsupported DAGMM checkpoint format in {checkpoint_path}: expected a mapping, "
+                    f"got {type(checkpoint).__name__}."
+                )
+
+            scaler = checkpoint.get("scaler")
+            state = checkpoint.get("model_state_dict", checkpoint.get("state_dict"))
+            if state is None and "model" in checkpoint:
+                nested = checkpoint["model"]
+                state = nested.state_dict() if hasattr(nested, "state_dict") else nested
+            if state is None:
+                state = checkpoint
+            if not isinstance(state, Mapping):
+                raise ValueError(
+                    f"Unsupported DAGMM checkpoint format in {checkpoint_path}: expected model_state_dict, "
+                    f"state_dict, or a tensor mapping; found keys {list(checkpoint.keys())}."
+                )
+            if scaler is not None and not callable(getattr(scaler, "transform", None)):
+                raise ValueError("DAGMM checkpoint includes a scaler without a callable transform() method.")
+
+            required = ("encoder.0.weight", "encoder.6.weight", "estimation.3.weight", "phi", "mu", "cov")
+            missing = [key for key in required if key not in state]
+            if missing:
+                raise ValueError(
+                    f"DAGMM checkpoint {checkpoint_path} is missing required keys {missing}; "
+                    f"available keys include {list(state.keys())[:20]}. Expected a complete fitted DaGMM state_dict."
+                )
+            try:
+                input_dim = int(checkpoint.get("input_dim", state["encoder.0.weight"].shape[1]))
+                n_gmm = int(checkpoint.get("n_gmm", state["estimation.3.weight"].shape[0]))
+                latent_dim = int(checkpoint.get("latent_dim", state["encoder.6.weight"].shape[0] + 2))
+                model = DaGMM(input_dim=input_dim, n_gmm=n_gmm, latent_dim=latent_dim)
+            except (KeyError, IndexError, TypeError, ValueError) as exc:
+                raise ValueError(f"Invalid DAGMM architecture metadata in {checkpoint_path}: {exc}") from exc
+
+            expected = model.state_dict()
+            missing_model_keys = [key for key in expected if key not in state]
+            unexpected_keys = [key for key in state if key not in expected]
+            shape_errors = []
+            for key in expected.keys() & state.keys():
+                if not hasattr(state[key], "shape"):
+                    shape_errors.append(f"{key}: expected tensor, got {type(state[key]).__name__}")
+                elif tuple(state[key].shape) != tuple(expected[key].shape):
+                    shape_errors.append(
+                        f"{key}: checkpoint {tuple(state[key].shape)} != model {tuple(expected[key].shape)}"
+                    )
+            if shape_errors or missing_model_keys or unexpected_keys:
+                raise ValueError(
+                    f"DAGMM checkpoint structure mismatch in {checkpoint_path}: "
+                    f"shape errors={shape_errors}; missing keys={missing_model_keys}; unexpected keys={unexpected_keys}."
+                )
+            try:
+                model.load_state_dict(state, strict=True)
+            except RuntimeError as exc:
+                raise ValueError(f"Could not load DAGMM weights from {checkpoint_path}: {exc}") from exc
+            version = model_version or checkpoint.get("model_version") or checkpoint_path.stem
+            return cls(model, device=device, threshold=threshold, model_version=str(version), scaler=scaler)
 
     @classmethod
     def from_huggingface(cls, repo_id: str, *, filename: str = "dagmm_ecg_model.pth",
@@ -58,7 +124,10 @@ class AnomalyModel:
 
     @torch.inference_mode()
     def predict_scores(self, segments: np.ndarray) -> np.ndarray:
-        x = torch.as_tensor(np.asarray(segments), dtype=torch.float32, device=self.device)
+        values = np.asarray(segments, dtype=np.float32)
+        if self.scaler is not None:
+            values = np.asarray(self.scaler.transform(values), dtype=np.float32)
+        x = torch.as_tensor(values, dtype=torch.float32, device=self.device)
         if x.ndim == 1:
             x = x.unsqueeze(0)
         if x.ndim != 2 or x.shape[1] != self.model.encoder[0].in_features:

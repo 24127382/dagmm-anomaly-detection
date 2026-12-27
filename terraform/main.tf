@@ -106,8 +106,8 @@ resource "aws_security_group" "ec2_sg" {
   }
 
   ingress {
-    from_port       = 8501
-    to_port         = 8501
+    from_port       = 80
+    to_port         = 80
     protocol        = "tcp"
     security_groups = [aws_security_group.alb_sg.id]
   }
@@ -135,7 +135,8 @@ resource "aws_lb_target_group" "app_tg" {
   vpc_id   = aws_vpc.main.id
 
   health_check {
-    path                = "/"
+    path                = "/healthz"
+    matcher             = "200"
     healthy_threshold   = 2
     unhealthy_threshold = 3
     interval            = 30
@@ -150,6 +151,54 @@ resource "aws_lb_listener" "http" {
   default_action {
     type             = "forward"
     target_group_arn = aws_lb_target_group.app_tg.arn
+  }
+}
+
+resource "aws_lb_listener_rule" "doctor" {
+  listener_arn = aws_lb_listener.http.arn
+  priority     = 10
+
+  action {
+    type             = "forward"
+    target_group_arn = aws_lb_target_group.app_tg.arn
+  }
+
+  condition {
+    path_pattern {
+      values = ["/doctor/*"]
+    }
+  }
+}
+
+resource "aws_lb_listener_rule" "intake" {
+  listener_arn = aws_lb_listener.http.arn
+  priority     = 20
+
+  action {
+    type             = "forward"
+    target_group_arn = aws_lb_target_group.app_tg.arn
+  }
+
+  condition {
+    path_pattern {
+      values = ["/intake/*"]
+    }
+  }
+}
+
+resource "aws_lb_listener_rule" "healthz" {
+  listener_arn = aws_lb_listener.http.arn
+  priority     = 30
+
+  action {
+    type             = "forward"
+    target_group_arn = aws_lb_target_group.app_tg.arn
+  }
+
+  condition {
+    path_pattern {
+      values = ["/healthz"]
+    }
   }
 }
 
@@ -227,8 +276,7 @@ resource "aws_instance" "workers" {
 }
 
 resource "aws_lb_target_group_attachment" "workers" {
-  count            = 2
   target_group_arn = aws_lb_target_group.app_tg.arn
-  target_id        = aws_instance.workers[count.index].id
-  port             = 8501
+  target_id        = aws_instance.workers[0].id
+  port             = 80
 }

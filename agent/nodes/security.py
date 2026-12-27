@@ -32,12 +32,14 @@ class DistilBertSecurityModel:
 
     def __init__(self, model_id: str = "distilbert-base-uncased", *, enabled: bool = True,
                  local_path: str | None = None, cache_dir: str | None = None,
+                 s3_prefix: str | None = None,
                  token: str | None = None, attack_label_ids: set[int] | None = None,
                  threshold: float = 0.5):
         self.model_id = model_id
         self.enabled = bool(enabled)
         self.local_path = local_path
         self.cache_dir = cache_dir
+        self.s3_prefix = s3_prefix
         self.token = token
         self.attack_label_ids = attack_label_ids
         self.threshold = float(threshold)
@@ -62,6 +64,25 @@ class DistilBertSecurityModel:
             self.load_error = f"{type(exc).__name__}: install transformers to enable the security model"
             return False
         sources = []
+        errors = []
+        if self.s3_prefix:
+            try:
+                from src.storage.s3 import cached_s3_prefix
+
+                required_files = ["config.json", "model.safetensors", "tokenizer.json", "tokenizer_config.json"]
+                with cached_s3_prefix(self.s3_prefix, required_files, cache_dir=self.cache_dir) as source:
+                    tokenizer = AutoTokenizer.from_pretrained(str(source), local_files_only=True)
+                    model = AutoModelForSequenceClassification.from_pretrained(
+                        str(source), local_files_only=True, use_safetensors=True
+                    )
+                    model.eval()
+                    self.tokenizer, self.model = tokenizer, model
+                    self.load_error = None
+                    return True
+            except Exception as exc:
+                errors.append(f"{self.s3_prefix}: {type(exc).__name__}: {exc}")
+                self.load_error = "; ".join(errors)
+                return False
         if self.local_path:
             if Path(self.local_path).exists():
                 sources.append(self.local_path)
@@ -69,7 +90,6 @@ class DistilBertSecurityModel:
                 self.load_error = f"Local security model path does not exist: {self.local_path}"
         if self.model_id and self.model_id not in sources:
             sources.append(self.model_id)
-        errors = []
         for source in sources:
             try:
                 common = {"cache_dir": self.cache_dir, "token": self.token}
@@ -115,7 +135,8 @@ def security_model_from_env() -> DistilBertSecurityModel:
     return DistilBertSecurityModel(
         model_id=os.getenv("SECURITY_MODEL_ID", "distilbert-base-uncased"),
         local_path=os.getenv("SECURITY_MODEL_PATH") or None,
-        cache_dir=os.getenv("HF_HOME") or os.getenv("HF_CACHE_DIR") or None,
+        cache_dir=os.getenv("MODEL_CACHE_DIR") or os.getenv("HF_HOME") or os.getenv("HF_CACHE_DIR") or None,
+        s3_prefix=os.getenv("SECURITY_MODEL_S3_PREFIX") or None,
         token=os.getenv("HF_TOKEN") or os.getenv("HUGGINGFACE_HUB_TOKEN") or None,
         enabled=os.getenv("SECURITY_MODEL_ENABLED", "false").strip().lower() in {"1", "true", "yes", "on"},
         threshold=float(os.getenv("SECURITY_MODEL_THRESHOLD", "0.5")),
